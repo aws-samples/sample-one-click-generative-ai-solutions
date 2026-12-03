@@ -176,10 +176,26 @@ Resources:
               commands:
                 - echo "Starting AI Persona System deployment"
                 - aws sns publish --topic-arn ${SNSTopicArn} --subject "AI Persona System Deployment Started" --message "Deployment of AI Persona System (version ${VERSION}, region ${DEPLOY_REGION}) has started. You will receive another notification when deployment is complete."
-                - git clone https://github.com/aws-samples/sample-ai-persona.git
-                - cd $CODEBUILD_SRC_DIR/sample-ai-persona && git checkout ${VERSION}
             pre_build:
               commands:
+                - |
+                  echo "Pre-pulling base images via ECR public to avoid Docker Hub rate limits..."
+                  docker pull public.ecr.aws/docker/library/python:3.13-slim-bookworm && docker tag public.ecr.aws/docker/library/python:3.13-slim-bookworm python:3.13-slim-bookworm || echo "ECR public pull failed, will fall back to Docker Hub"
+            build:
+              commands:
+                # Clone and all pre-deployment checks run in the build phase: CodeBuild skips post_build when
+                # install or pre_build fails, and post_build is what sends the failure email with the reason.
+                - |
+                  if ! git clone https://github.com/aws-samples/sample-ai-persona.git; then
+                    echo "Failed to clone https://github.com/aws-samples/sample-ai-persona.git." | tee ${FAILURE_REASON_FILE}
+                    exit 1
+                  fi
+                - |
+                  cd $CODEBUILD_SRC_DIR/sample-ai-persona
+                  if ! git checkout ${VERSION}; then
+                    echo "Version '${VERSION}' was not found in the repository. Specify main or a v1.x tag (e.g. v1.0.0) in the Version parameter." | tee ${FAILURE_REASON_FILE}
+                    exit 1
+                  fi
                 - cd $CODEBUILD_SRC_DIR/sample-ai-persona
                 - |
                   # This template supports the v1.x layout (Stage AIPersonaDev) only
@@ -218,12 +234,6 @@ Resources:
                       exit 1
                     fi
                   fi
-                - |
-                  echo "Pre-pulling base images via ECR public to avoid Docker Hub rate limits..."
-                  docker pull public.ecr.aws/docker/library/python:3.13-slim-bookworm && docker tag public.ecr.aws/docker/library/python:3.13-slim-bookworm python:3.13-slim-bookworm || echo "ECR public pull failed, will fall back to Docker Hub"
-            build:
-              commands:
-                - cd $CODEBUILD_SRC_DIR/sample-ai-persona
                 - |
                   DEPLOY_OPTS="--region ${DEPLOY_REGION} --inference-scope ${InferenceScope}"
                   if [ -n "${AllowedIpAddresses}" ]; then
