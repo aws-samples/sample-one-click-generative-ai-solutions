@@ -9,7 +9,7 @@
 Discover insights through discussions and conversations with AI personas.
 
 - **Persona Generation**: Automatically generate AI personas from diverse data (interviews, reports, reviews, purchase data) plus natural language instructions
-- **Persona Management**: Edit/delete personas, long-term memory (AgentCore Memory), knowledge and external data management
+- **Persona Management**: Edit/delete personas, long-term memory, knowledge and external data management
 - **Discussion Modes**: Quick discussion (3-5 min), deep discussion (5-15 min), and real-time interview
 - **Discussion Results**: Insight review with confidence scores, custom categories, past discussion search, report generation
 
