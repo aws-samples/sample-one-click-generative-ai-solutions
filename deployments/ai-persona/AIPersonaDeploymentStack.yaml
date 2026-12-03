@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: 'AI Persona System one click deployment'
+Description: 'AI Persona System (v1.x) one click deployment'
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -9,57 +9,63 @@ Metadata:
         Parameters:
           - NotificationEmailAddress
           - Region
-          - EnableLongTermMemory
+          - InferenceScope
           - EnableWaf
-          - SelfSignUp
           - AllowedIpAddresses
+          - AllowVpcBpaExclusion
           - Version
 
 Parameters:
   NotificationEmailAddress:
     Type: String
-    Description: 'Email address to receive deployment notifications (Example: test@example.co.jp)'
+    Description: 'Email address to receive deployment notifications. This address is also registered as the initial admin user (role:admin) and receives a temporary password from Amazon Cognito (Example: test@example.co.jp)'
     AllowedPattern: "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"
     ConstraintDescription: Must be a valid email address
 
   Region:
     Type: String
-    Default: us-east-1
+    Default: ap-northeast-1
     AllowedValues:
-      - us-east-1
-      - us-west-2
       - ap-northeast-1
-    Description: 'Region to deploy the AI Persona System'
+      - us-east-1
+    Description: 'Region to deploy the AI Persona System (the CloudFront WAF stack is always deployed to us-east-1)'
 
-  EnableLongTermMemory:
+  InferenceScope:
     Type: String
-    AllowedValues: [true, false]
-    Default: true
-    Description: 'Enable AgentCore Memory for long-term memory feature'
+    Default: global
+    AllowedValues: [global, jp]
+    Description: 'Amazon Bedrock inference scope. global uses global inference profiles; jp keeps inference in Japan (Tokyo/Osaka) and requires Region ap-northeast-1'
 
   EnableWaf:
     Type: String
     AllowedValues: [true, false]
-    Default: false
-    Description: 'Enable AWS WAF on CloudFront for additional security (rate limiting and managed rules)'
-
-  SelfSignUp:
-    Type: String
-    AllowedValues: [true, false]
-    Default: false
-    Description: 'Enable Cognito self-signup (default: false, admin creates users)'
+    Default: true
+    Description: 'Enable AWS WAF on CloudFront (rate limiting and managed rules). WAF is always enabled when AllowedIpAddresses is specified'
 
   AllowedIpAddresses:
     Type: String
     Default: ""
     AllowedPattern: "^$|^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[12]?[0-9])(,((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[12]?[0-9]))*$"
     ConstraintDescription: "Must be comma-separated IPv4 CIDR ranges (e.g. 203.0.113.0/24,198.51.100.1/32)"
-    Description: 'Allowed IPv4 CIDR ranges for WAF IP restriction (comma separated, e.g. "203.0.113.0/24,198.51.100.1/32"). WAF is automatically enabled when specified.'
+    Description: 'Allowed IPv4 CIDR ranges for WAF IP restriction (comma separated, e.g. "203.0.113.0/24,198.51.100.1/32"). Leave empty to allow access from anywhere (login is still required)'
+
+  AllowVpcBpaExclusion:
+    Type: String
+    AllowedValues: [true, false]
+    Default: false
+    Description: 'Only matters when account-level VPC Block Public Access (BPA) is on. true excludes the internal ALB subnets from BPA (required for the CloudFront VPC origin). With false, the deployment stops if BPA is on'
 
   Version:
     Type: String
     Default: main
-    Description: 'Git branch, tag, or commit hash to deploy (e.g., main, v1.0.0)'
+    Description: 'Git branch, tag, or commit hash to deploy (v1.0.0 or later, e.g. main, v1.0.0)'
+
+Rules:
+  JpInferenceScopeRequiresTokyo:
+    RuleCondition: !Equals [!Ref InferenceScope, jp]
+    Assertions:
+      - Assert: !Equals [!Ref Region, ap-northeast-1]
+        AssertDescription: 'InferenceScope jp requires Region ap-northeast-1'
 
 Resources:
 
@@ -137,14 +143,16 @@ Resources:
         EnvironmentVariables:
           - Name: DEPLOY_REGION
             Value: !Ref Region
-          - Name: EnableLongTermMemory
-            Value: !Ref EnableLongTermMemory
+          - Name: InferenceScope
+            Value: !Ref InferenceScope
           - Name: EnableWaf
             Value: !Ref EnableWaf
-          - Name: SelfSignUp
-            Value: !Ref SelfSignUp
           - Name: AllowedIpAddresses
             Value: !Ref AllowedIpAddresses
+          - Name: AllowVpcBpaExclusion
+            Value: !Ref AllowVpcBpaExclusion
+          - Name: AdminEmailAddress
+            Value: !Ref NotificationEmailAddress
           - Name: SNSTopicArn
             Value: !Ref DeploymentNotificationTopic
           - Name: DEPLOYMENT_STACK_NAME
@@ -155,22 +163,60 @@ Resources:
         Type: NO_SOURCE
         BuildSpec: |
           version: 0.2
+          env:
+            shell: bash
+            variables:
+              APP_STACK: "AIPersonaDev-App"
+              DATA_STACK: "AIPersonaDev-Data"
+              FAILURE_REASON_FILE: "/tmp/failure_reason.txt"
           phases:
             install:
               runtime-versions:
                 nodejs: 22
               commands:
                 - echo "Starting AI Persona System deployment"
-                - aws sns publish --topic-arn ${SNSTopicArn} --subject "AI Persona System Deployment Started" --message "Deployment of AI Persona System has started. You will receive another notification when deployment is complete."
+                - aws sns publish --topic-arn ${SNSTopicArn} --subject "AI Persona System Deployment Started" --message "Deployment of AI Persona System (version ${VERSION}, region ${DEPLOY_REGION}) has started. You will receive another notification when deployment is complete."
                 - git clone https://github.com/aws-samples/sample-ai-persona.git
                 - cd $CODEBUILD_SRC_DIR/sample-ai-persona && git checkout ${VERSION}
             pre_build:
               commands:
                 - cd $CODEBUILD_SRC_DIR/sample-ai-persona
+                - |
+                  # This template supports the v1.x layout (Stage AIPersonaDev) only
+                  if [ ! -f cdk/lib/dev-stage.ts ] || [ ! -f cdk/parameters.ts ]; then
+                    echo "Version '${VERSION}' is not v1.0.0 or later. Specify main or a v1.x tag (e.g. v1.0.0) in the Version parameter." | tee ${FAILURE_REASON_FILE}
+                    exit 1
+                  fi
                 - chmod +x deploy.sh
                 - |
-                  if [ "${EnableWaf}" = "true" ]; then
-                    sed -i 's/ENABLE_WAF="false"/ENABLE_WAF="true"/' deploy.sh
+                  # WAF is configured in cdk/parameters.ts (devParameter.enableWaf, default true).
+                  # An IP restriction requires WAF, so keep it on when AllowedIpAddresses is set.
+                  # cdk/ is excluded from the image (.dockerignore), so deploy.sh accepts this uncommitted change.
+                  if [ "${EnableWaf}" = "false" ] && [ -z "${AllowedIpAddresses}" ]; then
+                    sed -i '/^export const devParameter/,/^};/ s/enableWaf: true,/enableWaf: false,/' cdk/parameters.ts
+                    if ! sed -n '/^export const devParameter/,/^};/p' cdk/parameters.ts | grep -q 'enableWaf: false,'; then
+                      echo "Failed to disable WAF in cdk/parameters.ts (the file layout may have changed). Deploy with EnableWaf=true." | tee ${FAILURE_REASON_FILE}
+                      exit 1
+                    fi
+                    echo "WAF disabled in cdk/parameters.ts"
+                  elif [ "${EnableWaf}" = "false" ]; then
+                    echo "AllowedIpAddresses is set, keeping WAF enabled"
+                  fi
+                - |
+                  # deploy.sh asks for confirmation when VPC Block Public Access is on; CodeBuild cannot answer,
+                  # so decide here and stop with an actionable message instead.
+                  BPA_STATE=$(aws ec2 describe-vpc-block-public-access-options --region ${DEPLOY_REGION} --query "VpcBlockPublicAccessOptions.[InternetGatewayBlockMode,ExclusionsAllowed]" --output text 2>/dev/null || echo "unknown unknown")
+                  read -r BPA_MODE BPA_EXCLUSIONS_ALLOWED <<< "${BPA_STATE}"
+                  echo "VPC Block Public Access: mode=${BPA_MODE}, exclusions=${BPA_EXCLUSIONS_ALLOWED}"
+                  if [ "${BPA_MODE}" = "block-ingress" ] || [ "${BPA_MODE}" = "block-bidirectional" ]; then
+                    if [ "${BPA_EXCLUSIONS_ALLOWED}" = "not-allowed" ]; then
+                      echo "VPC Block Public Access is on in ${DEPLOY_REGION} and exclusions are not allowed (managed by your organization). Ask your organization administrator to allow exclusions." | tee ${FAILURE_REASON_FILE}
+                      exit 1
+                    fi
+                    if [ "${AllowVpcBpaExclusion}" != "true" ]; then
+                      echo "VPC Block Public Access is on in ${DEPLOY_REGION}. The CloudFront VPC origin needs the internal ALB subnets to be excluded from BPA. Delete this stack and redeploy with AllowVpcBpaExclusion=true to allow the exclusion." | tee ${FAILURE_REASON_FILE}
+                      exit 1
+                    fi
                   fi
                 - |
                   echo "Pre-pulling base images via ECR public to avoid Docker Hub rate limits..."
@@ -179,55 +225,76 @@ Resources:
               commands:
                 - cd $CODEBUILD_SRC_DIR/sample-ai-persona
                 - |
-                  DEPLOY_OPTS="--region ${DEPLOY_REGION}"
-                  if [ "${EnableLongTermMemory}" = "false" ]; then
-                    DEPLOY_OPTS="${DEPLOY_OPTS} --skip-memory"
-                  fi
-                  if [ "${SelfSignUp}" = "true" ]; then
-                    DEPLOY_OPTS="${DEPLOY_OPTS} --self-signup"
-                  fi
+                  DEPLOY_OPTS="--region ${DEPLOY_REGION} --inference-scope ${InferenceScope}"
                   if [ -n "${AllowedIpAddresses}" ]; then
                     DEPLOY_OPTS="${DEPLOY_OPTS} --allowed-ips ${AllowedIpAddresses}"
                   fi
-                  if aws cloudformation describe-stacks --stack-name "AIPersonaCognito-dev" --region ${DEPLOY_REGION} > /dev/null 2>&1; then
-                    echo "Existing Cognito stack detected, adding --skip-cognito"
-                    DEPLOY_OPTS="${DEPLOY_OPTS} --skip-cognito"
-                  fi
-                  if aws cloudformation describe-stacks --stack-name "AIPersonaMemory-dev" --region ${DEPLOY_REGION} > /dev/null 2>&1; then
-                    echo "Existing Memory stack detected, adding --skip-memory"
-                    DEPLOY_OPTS="${DEPLOY_OPTS} --skip-memory"
+                  if [ "${AllowVpcBpaExclusion}" = "true" ]; then
+                    DEPLOY_OPTS="${DEPLOY_OPTS} --allow-bpa-exclusion"
                   fi
                   echo "Running deploy.sh with options: ${DEPLOY_OPTS}"
-                  ./deploy.sh ${DEPLOY_OPTS}
+                  ./deploy.sh ${DEPLOY_OPTS} < /dev/null
+                - |
+                  # Initial admin user: create it (Cognito emails a temporary password) and add it to role:admin.
+                  # Skip creation if the user already exists; adding to the group is idempotent.
+                  USER_POOL_ID=$(aws cloudformation describe-stacks --stack-name ${DATA_STACK} --region ${DEPLOY_REGION} --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text)
+                  if aws cognito-idp admin-get-user --region ${DEPLOY_REGION} --user-pool-id ${USER_POOL_ID} --username "${AdminEmailAddress}" > /dev/null 2>&1; then
+                    echo "Admin user already exists, skipping creation"
+                    echo "existing" > /tmp/admin_status.txt
+                  else
+                    aws cognito-idp admin-create-user --region ${DEPLOY_REGION} --user-pool-id ${USER_POOL_ID} \
+                      --username "${AdminEmailAddress}" \
+                      --user-attributes Name=email,Value="${AdminEmailAddress}" Name=email_verified,Value=true \
+                      --desired-delivery-mediums EMAIL > /dev/null
+                    echo "created" > /tmp/admin_status.txt
+                  fi
+                  aws cognito-idp admin-add-user-to-group --region ${DEPLOY_REGION} --user-pool-id ${USER_POOL_ID} \
+                    --username "${AdminEmailAddress}" --group-name "role:admin"
             post_build:
               commands:
                 - |
                   if [ $CODEBUILD_BUILD_SUCCEEDING -eq 1 ]; then
                     echo "Deployment completed successfully!"
-                    CLOUDFRONT_URL=$(aws cloudformation describe-stacks --stack-name "AIPersona-dev" --region ${DEPLOY_REGION} --query "Stacks[0].Outputs[?OutputKey=='CloudFrontDomainName'].OutputValue" --output text 2>/dev/null || echo "")
-                    COGNITO_USER_POOL_ID=$(aws cloudformation describe-stacks --stack-name "AIPersonaCognito-dev" --region ${DEPLOY_REGION} --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text 2>/dev/null || echo "")
+                    APP_URL=$(aws cloudformation describe-stacks --stack-name ${APP_STACK} --region ${DEPLOY_REGION} --query "Stacks[0].Outputs[?OutputKey=='AppUrl'].OutputValue" --output text 2>/dev/null || echo "")
+                    COGNITO_USER_POOL_ID=$(aws cloudformation describe-stacks --stack-name ${DATA_STACK} --region ${DEPLOY_REGION} --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text 2>/dev/null || echo "")
                     AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-                    USER_REGISTRATION_URL=""
+                    USER_MANAGEMENT_URL=""
                     if [ -n "$COGNITO_USER_POOL_ID" ]; then
-                      USER_REGISTRATION_URL="https://${AWS_ACCOUNT_ID}.${DEPLOY_REGION}.console.aws.amazon.com/cognito/v2/idp/user-pools/${COGNITO_USER_POOL_ID}/user-management/users?region=${DEPLOY_REGION}"
+                      USER_MANAGEMENT_URL="https://${AWS_ACCOUNT_ID}.${DEPLOY_REGION}.console.aws.amazon.com/cognito/v2/idp/user-pools/${COGNITO_USER_POOL_ID}/user-management/users?region=${DEPLOY_REGION}"
+                    fi
+                    if [ "$(cat /tmp/admin_status.txt 2>/dev/null)" = "created" ]; then
+                      ADMIN_NOTE="An admin user ${AdminEmailAddress} was created. A temporary password is sent to this address in a separate email from Amazon Cognito (no-reply@verificationemail.com)."
+                    else
+                      ADMIN_NOTE="The existing user ${AdminEmailAddress} was added to the role:admin group. Sign in with its current password."
                     fi
                     MESSAGE="AI Persona System deployment completed successfully at $(date).
-                    Application URL: https://${CLOUDFRONT_URL:-Not available}
-                    User Registration Console: ${USER_REGISTRATION_URL:-Not available}
-                    Self-Signup: ${SelfSignUp}
-                    IP Restriction: ${AllowedIpAddresses:-None}
-                    Next Steps:
-                    1. Access the application using the URL above
-                    2. Create users in the Cognito User Pool via the console (or use self-signup if enabled)
-                    3. Users can sign in with their credentials"
+
+                  Application URL: ${APP_URL:-Not available}
+                  User Management Console: ${USER_MANAGEMENT_URL:-Not available}
+                  Region: ${DEPLOY_REGION}
+                  Inference Scope: ${InferenceScope}
+                  IP Restriction: ${AllowedIpAddresses:-None}
+
+                  Initial admin:
+                  ${ADMIN_NOTE}
+
+                  Next Steps:
+                  1. Open the Application URL and sign in with the admin user (set a new password at first sign-in)
+                  2. Add other users in the User Management Console and put each of them in the role:admin or role:member group (users without a role group cannot use the app)
+                  3. Data (DynamoDB, S3, Cognito, etc.) is retained even if the stacks are deleted. See the AI Persona System README for cleanup."
                     aws sns publish --topic-arn ${SNSTopicArn} --subject "AI Persona System Deployment Completed" --message "$MESSAGE"
                     echo "=== DEPLOYMENT SUMMARY ==="
-                    echo "Application URL: https://$CLOUDFRONT_URL"
+                    echo "Application URL: $APP_URL"
                     echo "User Pool ID: $COGNITO_USER_POOL_ID"
                     echo "=========================="
                   else
                     echo "Deployment failed!"
-                    aws sns publish --topic-arn ${SNSTopicArn} --subject "AI Persona System Deployment Failed" --message "AI Persona System deployment failed at $(date). Please check the CodeBuild logs for details."
+                    REASON=$(cat ${FAILURE_REASON_FILE} 2>/dev/null || echo "Please check the CodeBuild logs for details.")
+                    aws sns publish --topic-arn ${SNSTopicArn} --subject "AI Persona System Deployment Failed" --message "AI Persona System deployment failed at $(date).
+
+                  Reason: ${REASON}
+
+                  CodeBuild project: CodeBuild-for-${DEPLOYMENT_STACK_NAME}"
                     exit 1
                   fi
 
