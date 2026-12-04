@@ -239,27 +239,29 @@ GenU を 1 click でデプロイしたあとに、GenU のアップデートや�
 
 [AI ペルソナシステム](https://github.com/aws-samples/sample-ai-persona) は、Amazon Bedrock を活用し、AIペルソナの構築と、ペルソナ同士の議論・インタビュー・アンケート調査を通じて商品企画やマーケティング戦略立案のためのインサイトを生成するサンプル実装です。
 
- [![](https://s3.amazonaws.com/cloudformation-examples/cloudformation-launch-stack.png)](https://us-east-1.console.aws.amazon.com/cloudformation/home#/stacks/create/review?stackName=AIPersonaDeploymentStack&templateURL=https://aws-ml-jp.s3.ap-northeast-1.amazonaws.com/asset-deployments/AIPersonaDeploymentStack.yaml)
+ [![](https://s3.amazonaws.com/cloudformation-examples/cloudformation-launch-stack.png)](https://ap-northeast-1.console.aws.amazon.com/cloudformation/home#/stacks/create/review?stackName=AIPersonaDeploymentStack&templateURL=https://aws-ml-jp.s3.ap-northeast-1.amazonaws.com/asset-deployments/AIPersonaDeploymentStack.yaml)
 
 ### Parameters
 
 * NotificationEmailAddress
-   * デプロイの開始・終了を通知するメールアドレスです。
-* Region (default: us-east-1)
-   * デプロイ先のリージョンです（us-east-1, us-west-2, ap-northeast-1）
-* EnableLongTermMemory (default: true)
-   * AgentCore Memory による長期記憶機能の有効/無効を切り替えます
-* EnableWaf (default: false)
-   * CloudFront に AWS WAF を有効化します（レートリミット・マネージドルールによる保護）
-* SelfSignUp (default: false)
-   * セルフサインアップの有効 / 無効を切り替えます
+   * デプロイの開始・終了を通知するメールアドレスです。このアドレスで最初の管理者ユーザー（`role:admin`）が作られ、Amazon Cognito から仮パスワードのメールが届きます。
+* Region (default: ap-northeast-1)
+   * デプロイ先のリージョンです（ap-northeast-1, us-east-1）。CloudFront 用の WAF のスタックは常に us-east-1 に作られます。
+* InferenceScope (default: global)
+   * Amazon Bedrock の推論の範囲です（global, jp）。jp は国内（東京・大阪）の推論プロファイルだけを使い、Region が ap-northeast-1 のときだけ指定できます。
+* EnableWaf (default: true)
+   * CloudFront に AWS WAF を有効化します（レートリミット・マネージドルールによる保護）。AllowedIpAddresses を指定した場合は常に有効になります。
 * AllowedIpAddresses
-   * アクセス可能な IPv4 アドレスを CIDR 形式で指定します（カンマ区切り、例: 203.0.113.0/24,198.51.100.1/32）。指定時は WAF が自動的に有効化されます
+   * アクセス可能な IPv4 アドレスを CIDR 形式で指定します（カンマ区切り、例: 203.0.113.0/24,198.51.100.1/32）
+* AllowVpcBpaExclusion (default: false)
+   * アカウントで VPC Block Public Access が有効な場合に、内部 ALB のサブネットを除外にしてデプロイします。false のまま有効なアカウントにデプロイすると、リソースを作る前に停止します。
+* Version (default: main)
+   * デプロイするブランチ・タグ・コミットです（v1.0.0 以降）
 
 ### 主な機能
 
 * **インタビュー**: AIペルソナとの議論・対話を通じたインサイト発見（簡易議論・しっかり議論・リアルタイムインタビューの3モード）
-* **アンケート調査**: 数百〜数千のAIペルソナへの大規模アンケート実施
+* **アンケート調査**: 最大1万人のAIペルソナへの大規模アンケート実施
 * **ペルソナ生成**: 多様なデータ＋自然言語の指示でAIペルソナを自動生成
 
 ## Spec-Driven Presentation Maker (SDPM)

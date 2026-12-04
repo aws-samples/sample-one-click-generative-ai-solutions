@@ -1097,11 +1097,10 @@ document.addEventListener('DOMContentLoaded', function() {
   <div class="solution-card__actions">
     <div class="solution-card__deployment">
       <select class="region-selector">
-        <option value="us-east-1">バージニア</option>
-        <option value="us-west-2">オレゴン</option>
         <option value="ap-northeast-1">東京</option>
+        <option value="us-east-1">バージニア</option>
       </select>
-      <a href="https://us-east-1.console.aws.amazon.com/cloudformation/home#/stacks/create/review?stackName=AIPersonaDeploymentStack&templateURL=https://aws-ml-jp.s3.ap-northeast-1.amazonaws.com/asset-deployments/AIPersonaDeploymentStack.yaml" class="deployment-button md-button" target="_blank">
+      <a href="https://ap-northeast-1.console.aws.amazon.com/cloudformation/home#/stacks/create/review?stackName=AIPersonaDeploymentStack&templateURL=https://aws-ml-jp.s3.ap-northeast-1.amazonaws.com/asset-deployments/AIPersonaDeploymentStack.yaml" class="deployment-button md-button" target="_blank">
         <i class="fa-solid fa-rocket"></i>　Deploy
       </a>
       <a href="solutions/ai-persona/" class="detail-button">
